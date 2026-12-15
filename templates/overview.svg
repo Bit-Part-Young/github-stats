@@ -45,6 +45,24 @@ th {
   color: #58a6ff;
 }
 
+.header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.filter-note {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgb(88, 96, 105);
+  white-space: nowrap;
+}
+
+#gh-dark-mode-only:target .filter-note {
+  color: #8b949e;
+}
+
 td {
   margin-bottom: 16px;
   margin-top: 8px;
@@ -87,7 +105,7 @@ tr {
 
 <table>
 <thead><tr style="transform: translateX(0);">
-<th colspan="2">{{ name }}'s GitHub Statistics</th>
+<th colspan="2"><div class="header-row"><span>{{ name }}'s GitHub Statistics</span><span class="filter-note">{{ filter_note }}</span></div></th>
 </tr></thead>
 <tbody>
 

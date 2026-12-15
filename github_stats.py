@@ -1,11 +1,39 @@
 #!/usr/bin/python3
 
 import asyncio
+import json
 import os
+import tempfile
+from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple, Any, cast
 
 import aiohttp
 import requests
+
+
+EXT_TO_LANG: Dict[str, str] = {
+    ".py": "Python",
+    ".ipynb": "Jupyter Notebook",
+    ".sh": "Shell",
+    ".bash": "Shell",
+    ".zsh": "Shell",
+    ".tex": "TeX",
+    ".sty": "TeX",
+    ".cls": "TeX",
+    ".bib": "TeX",
+    ".md": "Markdown",
+    ".markdown": "Markdown",
+    ".typ": "Typst",
+}
+
+LANG_COLORS: Dict[str, str] = {
+    "Python": "#3572A5",
+    "Jupyter Notebook": "#DA5B0B",
+    "Shell": "#89e051",
+    "TeX": "#3D6117",
+    "Markdown": "#083fa1",
+    "Typst": "#239dad",
+}
 
 
 ###############################################################################
@@ -144,6 +172,9 @@ class Queries(object):
       nodes {{
         nameWithOwner
         pushedAt
+        defaultBranchRef {{
+          name
+        }}
         stargazers {{
           totalCount
         }}
@@ -181,6 +212,9 @@ class Queries(object):
       nodes {{
         nameWithOwner
         pushedAt
+        defaultBranchRef {{
+          name
+        }}
         stargazers {{
           totalCount
         }}
@@ -283,7 +317,10 @@ class Stats(object):
         self._forks: Optional[int] = None
         self._total_contributions: Optional[int] = None
         self._languages: Optional[Dict[str, Any]] = None
+        self._languages_by_files: Optional[Dict[str, Any]] = None
+        self._languages_by_loc: Optional[Dict[str, Any]] = None
         self._repos: Optional[Set[str]] = None
+        self._repo_branches: Dict[str, str] = {}
         self._lines_changed: Optional[Tuple[int, int]] = None
         self._views: Optional[int] = None
 
@@ -367,6 +404,9 @@ Languages:
                         if not pushed_at or pushed_at < self._min_pushed_at:
                             continue
                     self._repos.add(name)
+                    default_branch = (repo.get("defaultBranchRef") or {}).get("name")
+                    if default_branch:
+                        self._repo_branches[name] = default_branch
                     self._stargazers += repo.get("stargazers").get("totalCount", 0)
                     self._forks += repo.get("forkCount", 0)
 
@@ -462,6 +502,150 @@ Languages:
             assert self._languages is not None
 
         return {k: v.get("prop", 0) for (k, v) in self._languages.items()}
+
+    def _lang_allowed(self, lang_name: str) -> bool:
+        exclude_langs_lower = {x.lower() for x in self._exclude_langs}
+        include_langs_lower = {x.lower() for x in self._include_langs}
+        lower = lang_name.lower()
+        if lower in exclude_langs_lower:
+            return False
+        if include_langs_lower and lower not in include_langs_lower:
+            return False
+        return True
+
+    def _finalize_lang_stats(self, counts: Dict[str, int]) -> Dict[str, Any]:
+        total = sum(counts.values())
+        result: Dict[str, Any] = {}
+        for lang, count in counts.items():
+            if count <= 0:
+                continue
+            color = LANG_COLORS.get(lang)
+            if color is None and self._languages and lang in self._languages:
+                color = self._languages[lang].get("color")
+            result[lang] = {
+                "size": count,
+                "prop": (100 * count / total) if total > 0 else 0.0,
+                "color": color or "#000000",
+            }
+        return result
+
+    @property
+    async def languages_by_files(self) -> Dict[str, Any]:
+        """
+        :return: summary of languages used by file count via Git Trees API
+        """
+        if self._languages_by_files is not None:
+            return self._languages_by_files
+
+        repos = await self.repos
+
+        async def fetch_tree(repo: str) -> Any:
+            branch = self._repo_branches.get(repo, "HEAD")
+            return await self.queries.query_rest(
+                f"/repos/{repo}/git/trees/{branch}", params={"recursive": "1"}
+            )
+
+        trees = await asyncio.gather(*(fetch_tree(repo) for repo in repos))
+        counts: Dict[str, int] = {}
+        for tree_resp in trees:
+            if not isinstance(tree_resp, dict):
+                continue
+            for entry in tree_resp.get("tree", []):
+                if entry.get("type") != "blob":
+                    continue
+                ext = Path(entry.get("path", "")).suffix.lower()
+                lang = EXT_TO_LANG.get(ext)
+                if lang and self._lang_allowed(lang):
+                    counts[lang] = counts.get(lang, 0) + 1
+
+        self._languages_by_files = self._finalize_lang_stats(counts)
+        return self._languages_by_files
+
+    @staticmethod
+    def _count_file_loc(file_path: Path, lang: str) -> int:
+        try:
+            if lang == "Jupyter Notebook":
+                with file_path.open("r", encoding="utf-8", errors="ignore") as f:
+                    nb = json.load(f)
+                loc = 0
+                for cell in nb.get("cells", []):
+                    if cell.get("cell_type") != "code":
+                        continue
+                    source = cell.get("source", [])
+                    if isinstance(source, str):
+                        source = source.splitlines()
+                    loc += sum(1 for line in source if line.strip())
+                return loc
+            with file_path.open("r", encoding="utf-8", errors="ignore") as f:
+                return sum(1 for line in f if line.strip())
+        except Exception:
+            return 0
+
+    @property
+    async def languages_by_loc(self) -> Dict[str, Any]:
+        """
+        :return: summary of languages used by non-empty lines of code via shallow clones
+        """
+        if self._languages_by_loc is not None:
+            return self._languages_by_loc
+
+        repos = await self.repos
+        clone_sem = asyncio.Semaphore(5)
+        counts: Dict[str, int] = {}
+
+        async def clone_and_count(repo: str, base_dir: Path) -> Dict[str, int]:
+            repo_counts: Dict[str, int] = {}
+            target_dir = base_dir / repo.replace("/", "__")
+            clone_url = (
+                f"https://x-access-token:{self.queries.access_token}"
+                f"@github.com/{repo}.git"
+            )
+            env = os.environ.copy()
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            async with clone_sem:
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        "git",
+                        "clone",
+                        "--depth",
+                        "1",
+                        "--single-branch",
+                        "--filter=blob:limit=20m",
+                        clone_url,
+                        str(target_dir),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        env=env,
+                    )
+                    await asyncio.wait_for(proc.wait(), timeout=60)
+                    if proc.returncode != 0:
+                        return repo_counts
+                except Exception:
+                    return repo_counts
+
+            for root, dirs, files in os.walk(target_dir):
+                dirs[:] = [d for d in dirs if d != ".git"]
+                for fname in files:
+                    ext = Path(fname).suffix.lower()
+                    lang = EXT_TO_LANG.get(ext)
+                    if not lang or not self._lang_allowed(lang):
+                        continue
+                    loc = self._count_file_loc(Path(root) / fname, lang)
+                    if loc > 0:
+                        repo_counts[lang] = repo_counts.get(lang, 0) + loc
+            return repo_counts
+
+        with tempfile.TemporaryDirectory(prefix="gh_stats_loc_") as tmpdir:
+            base_dir = Path(tmpdir)
+            per_repo = await asyncio.gather(
+                *(clone_and_count(repo, base_dir) for repo in repos)
+            )
+            for repo_counts in per_repo:
+                for lang, loc in repo_counts.items():
+                    counts[lang] = counts.get(lang, 0) + loc
+
+        self._languages_by_loc = self._finalize_lang_stats(counts)
+        return self._languages_by_loc
 
     @property
     async def repos(self) -> Set[str]:

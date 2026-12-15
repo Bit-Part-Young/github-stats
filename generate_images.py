@@ -27,15 +27,17 @@ def generate_output_folder() -> None:
 ################################################################################
 
 
-async def generate_overview(s: Stats) -> None:
+async def generate_overview(s: Stats, filter_note: str = "") -> None:
     """
     Generate an SVG badge with summary statistics
     :param s: Represents user's GitHub statistics
+    :param filter_note: Optional date filter label shown in header
     """
     with open("templates/overview.svg", "r") as f:
         output = f.read()
 
     output = re.sub("{{ name }}", await s.name, output)
+    output = re.sub("{{ filter_note }}", filter_note, output)
     output = re.sub("{{ stars }}", f"{await s.stargazers:,}", output)
     output = re.sub("{{ forks }}", f"{await s.forks:,}", output)
     output = re.sub("{{ contributions }}", f"{await s.total_contributions:,}", output)
@@ -49,10 +51,11 @@ async def generate_overview(s: Stats) -> None:
         f.write(output)
 
 
-async def generate_languages(s: Stats) -> None:
+def render_languages_svg(
+    lang_stats: dict, title: str, output_path: str, filter_note: str = ""
+) -> None:
     """
-    Generate an SVG badge with summary languages used
-    :param s: Represents user's GitHub statistics
+    Render a languages SVG badge from precomputed language stats
     """
     with open("templates/languages.svg", "r") as f:
         output = f.read()
@@ -60,7 +63,7 @@ async def generate_languages(s: Stats) -> None:
     progress = ""
     lang_list = ""
     sorted_languages = sorted(
-        (await s.languages).items(), reverse=True, key=lambda t: t[1].get("size")
+        lang_stats.items(), reverse=True, key=lambda t: t[1].get("size", 0)
     )
     delay_between = 150
     for i, (lang, data) in enumerate(sorted_languages):
@@ -82,12 +85,38 @@ fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 
 """
 
+    output = re.sub(r"{{ title }}", title, output)
+    output = re.sub(r"{{ filter_note }}", filter_note, output)
     output = re.sub(r"{{ progress }}", progress, output)
     output = re.sub(r"{{ lang_list }}", lang_list, output)
 
     generate_output_folder()
-    with open("generated/languages.svg", "w") as f:
+    with open(output_path, "w") as f:
         f.write(output)
+
+
+async def generate_languages_by_files(s: Stats, filter_note: str = "") -> None:
+    """
+    Generate an SVG badge with languages sorted by file count
+    """
+    render_languages_svg(
+        await s.languages_by_files,
+        "Languages (By File Count)",
+        "generated/languages.svg",
+        filter_note=filter_note,
+    )
+
+
+async def generate_languages_by_loc(s: Stats, filter_note: str = "") -> None:
+    """
+    Generate an SVG badge with languages sorted by lines of code
+    """
+    render_languages_svg(
+        await s.languages_by_loc,
+        "Languages (By Lines of Code)",
+        "generated/languages_loc.svg",
+        filter_note=filter_note,
+    )
 
 
 ################################################################################
@@ -129,6 +158,11 @@ async def main() -> None:
         not not raw_ignore_forked_repos
         and raw_ignore_forked_repos.strip().lower() != "false"
     )
+    filter_note = (
+        f"Since {min_pushed_at.strip()[:10]}"
+        if min_pushed_at and min_pushed_at.strip()
+        else ""
+    )
     async with aiohttp.ClientSession() as session:
         s = Stats(
             user,
@@ -140,7 +174,11 @@ async def main() -> None:
             min_pushed_at=min_pushed_at,
             ignore_forked_repos=ignore_forked_repos,
         )
-        await asyncio.gather(generate_languages(s), generate_overview(s))
+        await asyncio.gather(
+            generate_languages_by_files(s, filter_note=filter_note),
+            generate_languages_by_loc(s, filter_note=filter_note),
+            generate_overview(s, filter_note=filter_note),
+        )
 
 
 if __name__ == "__main__":
