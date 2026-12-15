@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 
 import asyncio
+import io
 import json
 import os
-import tempfile
+import tarfile
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple, Any, cast
 
@@ -562,11 +563,11 @@ Languages:
         return self._languages_by_files
 
     @staticmethod
-    def _count_file_loc(file_path: Path, lang: str) -> int:
+    def _count_bytes_loc(raw: bytes, lang: str) -> int:
         try:
+            text = raw.decode("utf-8", errors="ignore")
             if lang == "Jupyter Notebook":
-                with file_path.open("r", encoding="utf-8", errors="ignore") as f:
-                    nb = json.load(f)
+                nb = json.loads(text)
                 loc = 0
                 for cell in nb.get("cells", []):
                     if cell.get("cell_type") != "code":
@@ -576,73 +577,64 @@ Languages:
                         source = source.splitlines()
                     loc += sum(1 for line in source if line.strip())
                 return loc
-            with file_path.open("r", encoding="utf-8", errors="ignore") as f:
-                return sum(1 for line in f if line.strip())
+            return sum(1 for line in text.splitlines() if line.strip())
         except Exception:
             return 0
 
     @property
     async def languages_by_loc(self) -> Dict[str, Any]:
         """
-        :return: summary of languages used by non-empty lines of code via shallow clones
+        :return: summary of languages used by non-empty lines of code via repo tarballs
         """
         if self._languages_by_loc is not None:
             return self._languages_by_loc
 
         repos = await self.repos
-        clone_sem = asyncio.Semaphore(5)
         counts: Dict[str, int] = {}
+        headers = {"Authorization": f"token {self.queries.access_token}"}
 
-        async def clone_and_count(repo: str, base_dir: Path) -> Dict[str, int]:
+        async def fetch_and_count(repo: str) -> Dict[str, int]:
             repo_counts: Dict[str, int] = {}
-            target_dir = base_dir / repo.replace("/", "__")
-            clone_url = (
-                f"https://x-access-token:{self.queries.access_token}"
-                f"@github.com/{repo}.git"
-            )
-            env = os.environ.copy()
-            env["GIT_TERMINAL_PROMPT"] = "0"
-            async with clone_sem:
-                try:
-                    proc = await asyncio.create_subprocess_exec(
-                        "git",
-                        "clone",
-                        "--depth",
-                        "1",
-                        "--single-branch",
-                        "--filter=blob:limit=20m",
-                        clone_url,
-                        str(target_dir),
-                        stdout=asyncio.subprocess.DEVNULL,
-                        stderr=asyncio.subprocess.DEVNULL,
-                        env=env,
-                    )
-                    await asyncio.wait_for(proc.wait(), timeout=60)
-                    if proc.returncode != 0:
-                        return repo_counts
-                except Exception:
-                    return repo_counts
+            branch = self._repo_branches.get(repo, "")
+            url = f"https://api.github.com/repos/{repo}/tarball/{branch}".rstrip("/")
+            try:
+                async with self.queries.semaphore:
+                    async with self.queries.session.get(
+                        url,
+                        headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=60),
+                    ) as resp:
+                        if resp.status != 200:
+                            print(f"Skipping LOC tarball for {repo}: HTTP {resp.status}")
+                            return repo_counts
+                        data = await resp.read()
+            except Exception as exc:
+                print(f"Failed LOC tarball for {repo}: {type(exc).__name__}")
+                return repo_counts
 
-            for root, dirs, files in os.walk(target_dir):
-                dirs[:] = [d for d in dirs if d != ".git"]
-                for fname in files:
-                    ext = Path(fname).suffix.lower()
-                    lang = EXT_TO_LANG.get(ext)
-                    if not lang or not self._lang_allowed(lang):
-                        continue
-                    loc = self._count_file_loc(Path(root) / fname, lang)
-                    if loc > 0:
-                        repo_counts[lang] = repo_counts.get(lang, 0) + loc
+            try:
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+                    for member in tar.getmembers():
+                        if not member.isfile() or member.size > 20 * 1024 * 1024:
+                            continue
+                        ext = Path(member.name).suffix.lower()
+                        lang = EXT_TO_LANG.get(ext)
+                        if not lang or not self._lang_allowed(lang):
+                            continue
+                        extracted = tar.extractfile(member)
+                        if extracted is None:
+                            continue
+                        loc = self._count_bytes_loc(extracted.read(), lang)
+                        if loc > 0:
+                            repo_counts[lang] = repo_counts.get(lang, 0) + loc
+            except Exception as exc:
+                print(f"Failed parsing tarball for {repo}: {type(exc).__name__}")
             return repo_counts
 
-        with tempfile.TemporaryDirectory(prefix="gh_stats_loc_") as tmpdir:
-            base_dir = Path(tmpdir)
-            per_repo = await asyncio.gather(
-                *(clone_and_count(repo, base_dir) for repo in repos)
-            )
-            for repo_counts in per_repo:
-                for lang, loc in repo_counts.items():
-                    counts[lang] = counts.get(lang, 0) + loc
+        per_repo = await asyncio.gather(*(fetch_and_count(repo) for repo in repos))
+        for repo_counts in per_repo:
+            for lang, loc in repo_counts.items():
+                counts[lang] = counts.get(lang, 0) + loc
 
         self._languages_by_loc = self._finalize_lang_stats(counts)
         return self._languages_by_loc
