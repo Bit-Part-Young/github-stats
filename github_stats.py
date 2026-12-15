@@ -353,10 +353,12 @@ Languages:
         async with self._stats_lock:
             if self._repos is not None:
                 return
-            self._stargazers = 0
-            self._forks = 0
-            self._languages = dict()
-            self._repos = set()
+            stargazers = 0
+            forks = 0
+            languages: Dict[str, Any] = dict()
+            repos_set: Set[str] = set()
+            repo_branches: Dict[str, str] = dict()
+            user_name: Optional[str] = None
 
             exclude_langs_lower = {x.lower() for x in self._exclude_langs}
             include_langs_lower = {x.lower() for x in self._include_langs}
@@ -371,11 +373,11 @@ Languages:
                 )
                 raw_results = raw_results if raw_results is not None else {}
 
-                self._name = (
+                user_name = (
                     raw_results.get("data", {}).get("viewer", {}).get("name", None)
                 )
-                if self._name is None:
-                    self._name = (
+                if user_name is None:
+                    user_name = (
                         raw_results.get("data", {})
                         .get("viewer", {})
                         .get("login", "No Name")
@@ -398,18 +400,18 @@ Languages:
                     if repo is None:
                         continue
                     name = repo.get("nameWithOwner")
-                    if name in self._repos or name in self._exclude_repos:
+                    if name in repos_set or name in self._exclude_repos:
                         continue
                     if self._min_pushed_at is not None:
                         pushed_at = repo.get("pushedAt")
                         if not pushed_at or pushed_at < self._min_pushed_at:
                             continue
-                    self._repos.add(name)
+                    repos_set.add(name)
                     default_branch = (repo.get("defaultBranchRef") or {}).get("name")
                     if default_branch:
-                        self._repo_branches[name] = default_branch
-                    self._stargazers += repo.get("stargazers").get("totalCount", 0)
-                    self._forks += repo.get("forkCount", 0)
+                        repo_branches[name] = default_branch
+                    stargazers += repo.get("stargazers").get("totalCount", 0)
+                    forks += repo.get("forkCount", 0)
 
                     for lang in repo.get("languages", {}).get("edges", []):
                         lang_name = lang.get("node", {}).get("name", "Other")
@@ -420,11 +422,11 @@ Languages:
                             and lang_name.lower() not in include_langs_lower
                         ):
                             continue
-                        if lang_name in self._languages:
-                            self._languages[lang_name]["size"] += lang.get("size", 0)
-                            self._languages[lang_name]["occurrences"] += 1
+                        if lang_name in languages:
+                            languages[lang_name]["size"] += lang.get("size", 0)
+                            languages[lang_name]["occurrences"] += 1
                         else:
-                            self._languages[lang_name] = {
+                            languages[lang_name] = {
                                 "size": lang.get("size", 0),
                                 "occurrences": 1,
                                 "color": lang.get("node", {}).get("color"),
@@ -442,12 +444,17 @@ Languages:
                 else:
                     break
 
-            # TODO: Improve languages to scale by number of contributions to
-            #       specific filetypes
-            langs_total = sum([v.get("size", 0) for v in self._languages.values()])
+            langs_total = sum([v.get("size", 0) for v in languages.values()])
             if langs_total > 0:
-                for k, v in self._languages.items():
+                for k, v in languages.items():
                     v["prop"] = 100 * (v.get("size", 0) / langs_total)
+
+            self._name = user_name
+            self._stargazers = stargazers
+            self._forks = forks
+            self._languages = languages
+            self._repo_branches = repo_branches
+            self._repos = repos_set
 
     @property
     async def name(self) -> str:

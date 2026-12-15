@@ -174,6 +174,7 @@ async def main() -> None:
             min_pushed_at=min_pushed_at,
             ignore_forked_repos=ignore_forked_repos,
         )
+        await s.get_stats()
         await asyncio.gather(
             generate_languages_by_files(s, filter_note=filter_note),
             generate_languages_by_loc(s, filter_note=filter_note),
