@@ -40,6 +40,8 @@ jobs:
       env:
         ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        MIN_PUSHED_AT: "2026-01-01"
+        INCLUDED_LANGS: "Python,Jupyter Notebook,Shell,TeX,Markdown,Typst"
         # EXCLUDED: ${{ secrets.EXCLUDED }}
         # EXCLUDED_LANGS: ${{ secrets.EXCLUDED_LANGS }}
         # EXCLUDE_FORKED_REPOS: true

@@ -112,8 +112,17 @@ async def main() -> None:
     )
     exclude_langs = os.getenv("EXCLUDED_LANGS")
     excluded_langs = (
-        {x.strip() for x in exclude_langs.split(",")} if exclude_langs else None
+        {x.strip() for x in exclude_langs.split(",") if x.strip()}
+        if exclude_langs
+        else None
     )
+    include_langs = os.getenv("INCLUDED_LANGS")
+    included_langs = (
+        {x.strip() for x in include_langs.split(",") if x.strip()}
+        if include_langs
+        else None
+    )
+    min_pushed_at = os.getenv("MIN_PUSHED_AT")
     # Convert a truthy value to a Boolean
     raw_ignore_forked_repos = os.getenv("EXCLUDE_FORKED_REPOS")
     ignore_forked_repos = (
@@ -127,6 +136,8 @@ async def main() -> None:
             session,
             exclude_repos=excluded_repos,
             exclude_langs=excluded_langs,
+            include_langs=included_langs,
+            min_pushed_at=min_pushed_at,
             ignore_forked_repos=ignore_forked_repos,
         )
         await asyncio.gather(generate_languages(s), generate_overview(s))

@@ -65,39 +65,40 @@ class Queries(object):
                     return result
         return dict()
 
-    async def query_rest(self, path: str, params: Optional[Dict] = None) -> Dict:
+    async def query_rest(self, path: str, params: Optional[Dict] = None) -> Any:
         """
         Make a request to the REST API
         :param path: API path to query
         :param params: Query parameters to be passed to the API
         :return: deserialized REST JSON output
         """
+        headers = {
+            "Authorization": f"token {self.access_token}",
+        }
+        if params is None:
+            params = dict()
+        if path.startswith("/"):
+            path = path[1:]
 
-        for _ in range(60):
-            headers = {
-                "Authorization": f"token {self.access_token}",
-            }
-            if params is None:
-                params = dict()
-            if path.startswith("/"):
-                path = path[1:]
+        for _ in range(30):
             try:
                 async with self.semaphore:
-                    r_async = await self.session.get(
+                    async with self.session.get(
                         f"https://api.github.com/{path}",
                         headers=headers,
                         params=tuple(params.items()),
-                    )
-                if r_async.status == 202:
-                    # print(f"{path} returned 202. Retrying...")
-                    print(f"A path returned 202. Retrying...")
-                    await asyncio.sleep(2)
-                    continue
-
-                result = await r_async.json()
-                if result is not None:
-                    return result
-            except:
+                    ) as r_async:
+                        if r_async.status == 202:
+                            print("A path returned 202. Retrying...")
+                            await asyncio.sleep(2)
+                            continue
+                        if r_async.status == 204 or r_async.status >= 400:
+                            return dict()
+                        result = await r_async.json()
+                        if result is not None:
+                            return result
+                        return dict()
+            except Exception:
                 print("aiohttp failed for rest query")
                 # Fall back on non-async requests
                 async with self.semaphore:
@@ -106,13 +107,13 @@ class Queries(object):
                         headers=headers,
                         params=tuple(params.items()),
                     )
-                    if r_requests.status_code == 202:
-                        print(f"A path returned 202. Retrying...")
-                        await asyncio.sleep(2)
-                        continue
-                    elif r_requests.status_code == 200:
-                        return r_requests.json()
-        # print(f"There were too many 202s. Data for {path} will be incomplete.")
+                if r_requests.status_code == 202:
+                    print("A path returned 202. Retrying...")
+                    await asyncio.sleep(2)
+                    continue
+                if r_requests.status_code == 200:
+                    return r_requests.json()
+                return dict()
         print("There were too many 202s. Data for this repository will be incomplete.")
         return dict()
 
@@ -142,6 +143,7 @@ class Queries(object):
       }}
       nodes {{
         nameWithOwner
+        pushedAt
         stargazers {{
           totalCount
         }}
@@ -178,6 +180,7 @@ class Queries(object):
       }}
       nodes {{
         nameWithOwner
+        pushedAt
         stargazers {{
           totalCount
         }}
@@ -257,13 +260,23 @@ class Stats(object):
         session: aiohttp.ClientSession,
         exclude_repos: Optional[Set] = None,
         exclude_langs: Optional[Set] = None,
+        include_langs: Optional[Set] = None,
+        min_pushed_at: Optional[str] = None,
         ignore_forked_repos: bool = False,
     ):
         self.username = username
         self._ignore_forked_repos = ignore_forked_repos
         self._exclude_repos = set() if exclude_repos is None else exclude_repos
         self._exclude_langs = set() if exclude_langs is None else exclude_langs
+        self._include_langs = set() if include_langs is None else include_langs
+        self._min_pushed_at: Optional[str] = None
+        if min_pushed_at:
+            cleaned = min_pushed_at.strip()
+            if len(cleaned) == 10:
+                cleaned = f"{cleaned}T00:00:00Z"
+            self._min_pushed_at = cleaned
         self.queries = Queries(username, access_token, session)
+        self._stats_lock = asyncio.Lock()
 
         self._name: Optional[str] = None
         self._stargazers: Optional[int] = None
@@ -299,86 +312,101 @@ Languages:
         """
         Get lots of summary statistics using one big query. Sets many attributes
         """
-        self._stargazers = 0
-        self._forks = 0
-        self._languages = dict()
-        self._repos = set()
+        async with self._stats_lock:
+            if self._repos is not None:
+                return
+            self._stargazers = 0
+            self._forks = 0
+            self._languages = dict()
+            self._repos = set()
 
-        exclude_langs_lower = {x.lower() for x in self._exclude_langs}
+            exclude_langs_lower = {x.lower() for x in self._exclude_langs}
+            include_langs_lower = {x.lower() for x in self._include_langs}
 
-        next_owned = None
-        next_contrib = None
-        while True:
-            raw_results = await self.queries.query(
-                Queries.repos_overview(
-                    owned_cursor=next_owned, contrib_cursor=next_contrib
+            next_owned = None
+            next_contrib = None
+            while True:
+                raw_results = await self.queries.query(
+                    Queries.repos_overview(
+                        owned_cursor=next_owned, contrib_cursor=next_contrib
+                    )
                 )
-            )
-            raw_results = raw_results if raw_results is not None else {}
+                raw_results = raw_results if raw_results is not None else {}
 
-            self._name = raw_results.get("data", {}).get("viewer", {}).get("name", None)
-            if self._name is None:
                 self._name = (
+                    raw_results.get("data", {}).get("viewer", {}).get("name", None)
+                )
+                if self._name is None:
+                    self._name = (
+                        raw_results.get("data", {})
+                        .get("viewer", {})
+                        .get("login", "No Name")
+                    )
+
+                contrib_repos = (
                     raw_results.get("data", {})
                     .get("viewer", {})
-                    .get("login", "No Name")
+                    .get("repositoriesContributedTo", {})
+                )
+                owned_repos = (
+                    raw_results.get("data", {}).get("viewer", {}).get("repositories", {})
                 )
 
-            contrib_repos = (
-                raw_results.get("data", {})
-                .get("viewer", {})
-                .get("repositoriesContributedTo", {})
-            )
-            owned_repos = (
-                raw_results.get("data", {}).get("viewer", {}).get("repositories", {})
-            )
+                repos = owned_repos.get("nodes", [])
+                if not self._ignore_forked_repos:
+                    repos += contrib_repos.get("nodes", [])
 
-            repos = owned_repos.get("nodes", [])
-            if not self._ignore_forked_repos:
-                repos += contrib_repos.get("nodes", [])
-
-            for repo in repos:
-                if repo is None:
-                    continue
-                name = repo.get("nameWithOwner")
-                if name in self._repos or name in self._exclude_repos:
-                    continue
-                self._repos.add(name)
-                self._stargazers += repo.get("stargazers").get("totalCount", 0)
-                self._forks += repo.get("forkCount", 0)
-
-                for lang in repo.get("languages", {}).get("edges", []):
-                    name = lang.get("node", {}).get("name", "Other")
-                    languages = await self.languages
-                    if name.lower() in exclude_langs_lower:
+                for repo in repos:
+                    if repo is None:
                         continue
-                    if name in languages:
-                        languages[name]["size"] += lang.get("size", 0)
-                        languages[name]["occurrences"] += 1
-                    else:
-                        languages[name] = {
-                            "size": lang.get("size", 0),
-                            "occurrences": 1,
-                            "color": lang.get("node", {}).get("color"),
-                        }
+                    name = repo.get("nameWithOwner")
+                    if name in self._repos or name in self._exclude_repos:
+                        continue
+                    if self._min_pushed_at is not None:
+                        pushed_at = repo.get("pushedAt")
+                        if not pushed_at or pushed_at < self._min_pushed_at:
+                            continue
+                    self._repos.add(name)
+                    self._stargazers += repo.get("stargazers").get("totalCount", 0)
+                    self._forks += repo.get("forkCount", 0)
 
-            if owned_repos.get("pageInfo", {}).get(
-                "hasNextPage", False
-            ) or contrib_repos.get("pageInfo", {}).get("hasNextPage", False):
-                next_owned = owned_repos.get("pageInfo", {}).get(
-                    "endCursor", next_owned
-                )
-                next_contrib = contrib_repos.get("pageInfo", {}).get(
-                    "endCursor", next_contrib
-                )
-            else:
-                break
+                    for lang in repo.get("languages", {}).get("edges", []):
+                        lang_name = lang.get("node", {}).get("name", "Other")
+                        if lang_name.lower() in exclude_langs_lower:
+                            continue
+                        if (
+                            include_langs_lower
+                            and lang_name.lower() not in include_langs_lower
+                        ):
+                            continue
+                        if lang_name in self._languages:
+                            self._languages[lang_name]["size"] += lang.get("size", 0)
+                            self._languages[lang_name]["occurrences"] += 1
+                        else:
+                            self._languages[lang_name] = {
+                                "size": lang.get("size", 0),
+                                "occurrences": 1,
+                                "color": lang.get("node", {}).get("color"),
+                            }
 
-        # TODO: Improve languages to scale by number of contributions to
-        #       specific filetypes
-        langs_total = sum([v.get("size", 0) for v in self._languages.values()])
-        for k, v in self._languages.items():
-            v["prop"] = 100 * (v.get("size", 0) / langs_total)
+                if owned_repos.get("pageInfo", {}).get(
+                    "hasNextPage", False
+                ) or contrib_repos.get("pageInfo", {}).get("hasNextPage", False):
+                    next_owned = owned_repos.get("pageInfo", {}).get(
+                        "endCursor", next_owned
+                    )
+                    next_contrib = contrib_repos.get("pageInfo", {}).get(
+                        "endCursor", next_contrib
+                    )
+                else:
+                    break
+
+            # TODO: Improve languages to scale by number of contributions to
+            #       specific filetypes
+            langs_total = sum([v.get("size", 0) for v in self._languages.values()])
+            if langs_total > 0:
+                for k, v in self._languages.items():
+                    v["prop"] = 100 * (v.get("size", 0) / langs_total)
 
     @property
     async def name(self) -> str:
@@ -483,8 +511,16 @@ Languages:
             return self._lines_changed
         additions = 0
         deletions = 0
-        for repo in await self.repos:
-            r = await self.queries.query_rest(f"/repos/{repo}/stats/contributors")
+        repos = await self.repos
+        responses = await asyncio.gather(
+            *(
+                self.queries.query_rest(f"/repos/{repo}/stats/contributors")
+                for repo in repos
+            )
+        )
+        for r in responses:
+            if not isinstance(r, list):
+                continue
             for author_obj in r:
                 # Handle malformed response from the API by skipping this repo
                 if not isinstance(author_obj, dict) or not isinstance(
@@ -512,8 +548,13 @@ Languages:
             return self._views
 
         total = 0
-        for repo in await self.repos:
-            r = await self.queries.query_rest(f"/repos/{repo}/traffic/views")
+        repos = await self.repos
+        responses = await asyncio.gather(
+            *(self.queries.query_rest(f"/repos/{repo}/traffic/views") for repo in repos)
+        )
+        for r in responses:
+            if not isinstance(r, dict):
+                continue
             for view in r.get("views", []):
                 total += view.get("count", 0)
 
