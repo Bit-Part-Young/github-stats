@@ -18,7 +18,39 @@ svg {
 
 #gh-dark-mode-only:target #background {
   fill: #0d1117;
-  stroke-width: 0.5px;
+  stroke: #30363d;
+  stroke-width: 0.75px;
+}
+
+@media (prefers-color-scheme: dark) {
+  #background {
+    fill: #0d1117;
+    stroke: #30363d;
+    stroke-width: 0.75px;
+  }
+  h2 {
+    color: #c9d1d9;
+    fill: #c9d1d9;
+  }
+  .filter-note {
+    color: #8b949e;
+  }
+  .octicon {
+    color: #8b949e;
+    fill: #8b949e;
+  }
+  .progress {
+    background-color: rgba(110, 118, 129, 0.4);
+  }
+  .progress-item {
+    outline: 2px solid #393f47;
+  }
+  .lang {
+    color: #c9d1d9;
+  }
+  .percent {
+    color: #8b949e;
+  }
 }
 
 foreignObject {
@@ -73,8 +105,6 @@ li {
   margin-right: 2ch;
   align-items: center;
   flex-wrap: nowrap;
-  transform: translateX(-500%);
-  animation: slideIn 2s ease-in-out forwards;
 }
 
 @keyframes slideIn {
