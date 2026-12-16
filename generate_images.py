@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 
 import asyncio
+import html
 import os
 import re
 
@@ -124,6 +125,40 @@ async def generate_languages_by_loc(s: Stats, filter_note: str = "") -> None:
 ################################################################################
 
 
+async def generate_repo_pins(s: Stats, pinned_repos: list[str]) -> None:
+    """
+    Generate static SVG pin cards for specified repositories
+    """
+    if not pinned_repos:
+        return
+    with open("templates/repo_pin.svg", "r") as f:
+        template = f.read()
+
+    infos = await asyncio.gather(*(s.get_repo_pin_info(r) for r in pinned_repos))
+    generate_output_folder()
+    for info in infos:
+        if not info:
+            continue
+        lang_badge = ""
+        if info.get("lang_name"):
+            color = html.escape(info.get("lang_color") or "#8b949e")
+            lname = html.escape(info["lang_name"])
+            lang_badge = (
+                '<span class="meta-item">'
+                f'<svg viewBox="0 0 16 16" width="12" height="12" style="fill:{color};">'
+                '<path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>'
+                f"<span>{lname}</span></span>"
+            )
+        output = template
+        output = output.replace("{{ repo_name }}", html.escape(info["name"]))
+        output = output.replace("{{ description }}", html.escape(info["description"]))
+        output = output.replace("{{ lang_badge }}", lang_badge)
+        output = output.replace("{{ stars }}", f"{info['stars']:,}")
+        output = output.replace("{{ forks }}", f"{info['forks']:,}")
+        with open(f"generated/pin_{info['name']}.svg", "w") as f:
+            f.write(output)
+
+
 async def main() -> None:
     """
     Generate all badges
@@ -152,6 +187,12 @@ async def main() -> None:
         else None
     )
     min_pushed_at = os.getenv("MIN_PUSHED_AT")
+    raw_pinned_repos = os.getenv("PINNED_REPOS")
+    pinned_repos = (
+        [x.strip() for x in raw_pinned_repos.split(",") if x.strip()]
+        if raw_pinned_repos
+        else []
+    )
     # Convert a truthy value to a Boolean
     raw_ignore_forked_repos = os.getenv("EXCLUDE_FORKED_REPOS")
     ignore_forked_repos = (
@@ -179,6 +220,7 @@ async def main() -> None:
             generate_languages_by_files(s, filter_note=filter_note),
             generate_languages_by_loc(s, filter_note=filter_note),
             generate_overview(s, filter_note=filter_note),
+            generate_repo_pins(s, pinned_repos),
         )
 
 

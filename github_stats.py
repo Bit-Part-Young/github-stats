@@ -236,6 +236,26 @@ class Queries(object):
 """
 
     @staticmethod
+    def repo_pin_info(owner: str, name: str) -> str:
+        """
+        :return: GraphQL query to get metadata for a pinned repository card
+        """
+        return f"""
+query {{
+  repository(owner: "{owner}", name: "{name}") {{
+    name
+    description
+    stargazerCount
+    forkCount
+    primaryLanguage {{
+      name
+      color
+    }}
+  }}
+}}
+"""
+
+    @staticmethod
     def contrib_years() -> str:
         """
         :return: GraphQL query to get all years the user has been a contributor
@@ -455,6 +475,28 @@ Languages:
             self._languages = languages
             self._repo_branches = repo_branches
             self._repos = repos_set
+
+    async def get_repo_pin_info(self, repo_full_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Fetch repository metadata for generating a static pin card
+        """
+        if "/" in repo_full_name:
+            owner, name = repo_full_name.split("/", 1)
+        else:
+            owner, name = self.username, repo_full_name
+        raw = await self.queries.query(Queries.repo_pin_info(owner, name))
+        repo = (raw or {}).get("data", {}).get("repository")
+        if not repo:
+            return None
+        primary_lang = repo.get("primaryLanguage") or {}
+        return {
+            "name": repo.get("name", name),
+            "description": repo.get("description") or "No description provided.",
+            "stars": repo.get("stargazerCount", 0),
+            "forks": repo.get("forkCount", 0),
+            "lang_name": primary_lang.get("name"),
+            "lang_color": primary_lang.get("color") or "#8b949e",
+        }
 
     @property
     async def name(self) -> str:

@@ -42,6 +42,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         MIN_PUSHED_AT: "2026-01-01"
         INCLUDED_LANGS: "Python,Jupyter Notebook,Shell,TeX,Markdown,Typst"
+        PINNED_REPOS: "Bit-Part-Young/scripts,Bit-Part-Young/spt,Bit-Part-Young/Structure-Generator"
         # EXCLUDED: ${{ secrets.EXCLUDED }}
         # EXCLUDED_LANGS: ${{ secrets.EXCLUDED_LANGS }}
         # EXCLUDE_FORKED_REPOS: true
