@@ -151,7 +151,7 @@ div.ellipsis {
 
 <div>
 <span class="progress">
-<span style="background-color: #083fa1;width: 70.857%;" class="progress-item"></span><span style="background-color: #3572A5;width: 16.129%;" class="progress-item"></span><span style="background-color: #89e051;width: 7.008%;" class="progress-item"></span><span style="background-color: #DA5B0B;width: 4.004%;" class="progress-item"></span><span style="background-color: #3D6117;width: 2.002%;" class="progress-item"></span>
+<span style="background-color: #083fa1;width: 70.889%;" class="progress-item"></span><span style="background-color: #3572A5;width: 16.111%;" class="progress-item"></span><span style="background-color: #89e051;width: 7.000%;" class="progress-item"></span><span style="background-color: #DA5B0B;width: 4.000%;" class="progress-item"></span><span style="background-color: #3D6117;width: 2.000%;" class="progress-item"></span>
 </span>
 </div>
 
@@ -163,7 +163,7 @@ div.ellipsis {
 viewBox="0 0 16 16" version="1.1" width="16" height="16"><path
 fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 <span class="lang">Markdown</span>
-<span class="percent">70.86%</span>
+<span class="percent">70.89%</span>
 </li>
 
 
@@ -172,7 +172,7 @@ fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 viewBox="0 0 16 16" version="1.1" width="16" height="16"><path
 fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 <span class="lang">Python</span>
-<span class="percent">16.13%</span>
+<span class="percent">16.11%</span>
 </li>
 
 
@@ -181,7 +181,7 @@ fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 viewBox="0 0 16 16" version="1.1" width="16" height="16"><path
 fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>
 <span class="lang">Shell</span>
-<span class="percent">7.01%</span>
+<span class="percent">7.00%</span>
 </li>
 
 
