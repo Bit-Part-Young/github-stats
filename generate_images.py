@@ -145,7 +145,7 @@ async def generate_repo_pins(s: Stats, pinned_repos: list[str]) -> None:
             lname = html.escape(info["lang_name"])
             lang_badge = (
                 '<span class="meta-item">'
-                f'<svg viewBox="0 0 16 16" width="12" height="12" style="fill:{color};">'
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="12" height="12" style="fill:{color};">'
                 '<path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8z"></path></svg>'
                 f"<span>{lname}</span></span>"
             )

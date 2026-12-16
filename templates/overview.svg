@@ -18,7 +18,28 @@ svg {
 
 #gh-dark-mode-only:target #background {
   fill: #0d1117;
-  stroke-width: 0.5px;
+  stroke: #30363d;
+  stroke-width: 0.75px;
+}
+
+@media (prefers-color-scheme: dark) {
+  #background {
+    fill: #0d1117;
+    stroke: #30363d;
+    stroke-width: 0.75px;
+  }
+  th {
+    color: #58a6ff;
+  }
+  .filter-note {
+    color: #8b949e;
+  }
+  td {
+    color: #c9d1d9;
+  }
+  .octicon {
+    fill: #8b949e;
+  }
 }
 
 foreignObject {
@@ -77,8 +98,6 @@ td {
 }
 
 tr {
-  transform: translateX(-200%);
-  animation: slideIn 2s ease-in-out forwards;
 }
 
 .octicon {
